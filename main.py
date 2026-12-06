@@ -33,4 +33,22 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    if args.no_gui:
+        asyncio.run(run_text_only(config))
+    else:
+        from PyQt5.QtWidgets import QApplication
+        from modules.face import FaceController
+
+        app_id = config.get("personalize", {}).get("ai_assistant_name", "atlas").lower()
+        os.environ["QT_WAYLAND_APPID"] = f"{app_id}.assistant"
+
+        qt_app = QApplication(sys.argv)
+        qt_app.setStyle("Fusion")
+
+        face = FaceController(config)
+        face.show()
+
+        thread = threading.Thread(target=run_async, args=(face, config), daemon=True)
+        thread.start()
+
+        sys.exit(qt_app.exec_())
