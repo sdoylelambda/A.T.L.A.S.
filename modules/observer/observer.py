@@ -210,10 +210,18 @@ class Observer:
                 if self.paused:
                     continue
 
+                # validity check
+                is_valid = await asyncio.to_thread(self.brain.is_command_valid, text)
+                if not is_valid:
+                    print(f"[Ignoring] Not a valid command, ignoring: {text[:50]}")
+                    # self.face.set_state("ignoring")  # new state
+                    await asyncio.sleep(.5)  # brief visual acknowledgment
+                    continue
+
                 # 🧠 Memory commands
                 if any(phrase in text for phrase in [
                     "remember that", "remember this", "make a note",
-                    "don't forget", "keep in mind", "i like", "i don't like"
+                    "don't forget", "keep in mind"
                 ]):
                     memory_text = text
                     for phrase in ["remember that", "remember this", "make a note",

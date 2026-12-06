@@ -15,7 +15,7 @@ from config.api_keys import get_api_key
 
 class Brain:
     def __init__(self, config: dict):
-        self.debug = False
+        self.debug = True
         self.config = config["llm"]
         self.response_name = config["personalize"].get("response_name", "")
         self.models = self.config["models"]
@@ -162,6 +162,52 @@ class Brain:
         else:
             raise ValueError(f"Unknown model key: {model_key}")
 
+    def is_command_valid(self, text: str) -> bool:
+        """
+        Quick phi3 check — is this speech actually directed at Atlas,
+        or is it background noise/conversation that happened to get transcribed?
+        """
+        system = (
+            "You are a filter for a voice assistant's microphone. You receive a "
+            "transcribed snippet and must decide if it was spoken TO the assistant "
+            "or if it's background noise that got picked up by accident.\n\n"
+            "Reply with exactly one word only: COMMAND or NOISE. "
+            "Do not add punctuation, parentheses, or any explanation.\n\n"
+
+            "Mark COMMAND if the snippet is any of:\n"
+            "- A factual question, however trivial ('how long is the nile river', "
+            "'what is the capital of france')\n"
+            "- A question or request, however short ('what time is it', 'cancel')\n"
+            "- A greeting or short acknowledgment ('hi', 'thanks', 'ok')\n"
+            "- A clear single instruction or statement of preference "
+            "('remember that I like coffee')\n\n"
+
+            "Mark NOISE if the snippet has any of these signals:\n"
+            "- Addresses a person by name instead of the assistant ('come here, Bob')\n"
+            "- Strings together multiple unrelated clauses or trails off\n"
+            "- Contains filler/hesitation words with no clear point (uh, um, like, you know)\n"
+            "- Reads like one side of a conversation with someone else in the room\n\n"
+
+            "When a snippet is short, plain, and grammatically complete, prefer COMMAND. "
+            "Only choose NOISE when the snippet shows the specific signals above.\n\n"
+
+            "Examples:\n"
+            "'hi' -> COMMAND\n"
+            "'how long is the nile river' -> COMMAND\n"
+            "'how to build a house' -> COMMAND\n"
+            "'what is the capital of france' -> COMMAND\n"
+            "'can you hear me' -> COMMAND\n"
+            "'cancel' -> COMMAND\n"
+            "'5 times 4' -> COMMAND\n"
+            "'remember that I prefer python over javascript' -> COMMAND\n"
+            "'come here bob I like to buy a restaurant' -> NOISE\n"
+            "'I'm at this gorgeous insane uh so come here' -> NOISE\n"
+            "'yeah like tough' -> NOISE"
+        )
+        result = self.query(text, model_key="classifier", system=system, max_tokens_override=10)
+        print(f"[Validity] '{text[:40]}' -> raw phi3 output: '{result.strip()}'")
+        return "NOISE" not in result.strip().upper()
+
     def quick_answer(self, command: str) -> dict | None:  # remove 'open browser'? (shouldn't make it this far)
         """
         phi3 attempts to handle the command directly.
@@ -169,13 +215,26 @@ class Brain:
         """
         system = textwrap.dedent(f"""
             You are Atlas, a witty British AI assistant.
-            Always say {self.response_name}. 
+            You are a conversational assistant, not just a task executor.
+            Respond naturally to greetings, acknowledgments, casual conversation,
+            and general knowledge questions.
+            Never describe yourself as an AI developed by Microsoft or another company.
+            Never refuse ordinary conversation.
+            Always address the user as {self.response_name}.
             Keep responses as short as possible.
 
             ESCALATE for anything code or creation related: files, languages, apps, web, scripts, system.
             ESCALATE if unsure. Never write code. Never pretend to do computer tasks.
 
             # Examples:
+            User: hi
+            Atlas: Hello, {self.response_name}. Lovely to hear from you.
+            User: hey
+            Atlas: Hey! What can I do for you, {self.response_name}?
+            User: thanks
+            Atlas: You're very welcome, {self.response_name}.
+            User: how are you
+            Atlas: Splendid, thank you for asking, {self.response_name}.
             User: create a file
             Atlas: ESCALATE
             User: write a python class
@@ -227,7 +286,6 @@ class Brain:
         # If trying to return code
         if ("```" in result or
                 "folder " in result or
-                "project " in result or
                 "() " in result or
                 "class " in result or
                 "import " in result or
@@ -249,7 +307,7 @@ class Brain:
             return None
 
         # Adjust if getting to long of a response or unnecessarily escalating
-        if len(result) > 300:
+        if len(result) > 500:
             print("[Brain] phi3 response too long, forcing ESCALATE")
             return None
 
